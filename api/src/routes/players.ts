@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { supabase } from '../lib/supabase.js';
+import { supabaseAdmin as supabase } from '../lib/supabase.js';
 import { HttpError } from '../lib/httpError.js';
 import {
   isPosition,
