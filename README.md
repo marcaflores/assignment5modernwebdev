@@ -1,2 +1,136 @@
-# assignment5modernwebdev
-MWD Project 5
+# Matchday Builder: Full-Stack (CSC 436 Project 5)
+
+A soccer squad builder with real accounts. Sign up, log in, and build a squad that is saved to your account: quick-add players from a shared pool or create your own, edit their ratings, set two lineups on the pitch, and simulate a match. Anyone can browse every player on the **Scout Players** page, but only a player's owner can change it.
+
+The React site (Project 2's Matchday Builder) talks to my own Express + Supabase API (Project 4's SoccerStarsFC). Supabase Auth handles accounts. The API checks every token, and Row Level Security enforces ownership a second time in the database.
+
+**Track:** A (Row Level Security)
+
+| | Live URL | Folder |
+|---|---|---|
+| Site | https://REPLACE-WITH-SITE.vercel.app | [`web/`](web) |
+| API | https://soccer-stars-fc.vercel.app (health: [`/api/health`](https://soccer-stars-fc.vercel.app/api/health)) | [`api/`](api) |
+
+## Reading is public, writing is private
+
+- **Reading is public.** `GET /api/players` and `GET /api/players/:id` need no login, and the RLS select policy lets anyone read. The Scout page works for visitors.
+- **Writing is private.** Creating, editing and deleting need a login, and you can only edit or delete players you own. The 30 seeded presets have no owner (`user_id` is null), so nobody can change them.
+- **My Squad needs a login.** Visitors see "Log in to build your squad" and a login form. Hiding the page is only the polite half; the API and RLS are what refuse.
+
+## How auth works
+
+1. **Password → session.** The site calls `supabase.auth.signUp` / `signInWithPassword` with the publishable key. Supabase returns a session holding a short-lived access token (a JWT, about 1 hour) and a refresh token. supabase-js saves it in localStorage.
+2. **Survives a refresh.** [`AuthProvider`](web/src/auth/AuthProvider.jsx) calls `getSession()` on load to restore the saved session, then `onAuthStateChange()` keeps it in sync (log in, log out, token refresh). The header shows who is logged in.
+3. **Token → API.** [`api.js`](web/src/lib/api.js) sends `Authorization: Bearer <access token>` on every write and on `GET /api/players/mine`.
+4. **The bouncer.** [`requireAuth`](api/src/middleware/requireAuth.ts) runs before every protected route. A missing header, a made-up token or an expired token gets a **401**. Otherwise it asks Supabase Auth (`auth.getUser(token)`, using the secret key) whose token it is and puts that user on `req.user`.
+5. **Owner from the token.** `POST` inserts `user_id: req.user.id`. The body may only contain `name`, `position` and `rating`; a `user_id` in the body is rejected with a 400.
+
+## Enforcement path (three locks)
+
+For `PUT`, `PATCH` and `DELETE /api/players/:id`:
+
+1. **Bouncer:** no valid token → 401.
+2. **API owner check:** the row is looked up first. Missing → **404**; someone else's (or a preset) → **403**. The row is not touched.
+3. **Row Level Security:** the write itself runs as the user (a Supabase client created with the publishable key plus the user's token), and also filters on `user_id = req.user.id`. Postgres applies the policies in [`api/supabase/schema.sql`](api/supabase/schema.sql), so even a bug in the API couldn't change another user's row.
+
+RLS also guards Supabase's "side door": the publishable key is public, so anyone can call Supabase's REST API directly and skip my API. The policies there are:
+
+| Action | Who | Rule |
+|---|---|---|
+| select | anon, authenticated | everyone (public reads) |
+| insert | authenticated | `auth.uid() = user_id` |
+| update | authenticated | `auth.uid() = user_id` before **and** after (can't give a row away) |
+| delete | authenticated | `auth.uid() = user_id` |
+
+Visitors (anon) have no insert, update or delete policy, so they can't write at all.
+
+[`api/requests/attacker-test.http`](api/requests/attacker-test.http) runs 15 attacks through the API and through the side door: no token, a made-up token, and one user's real token against another user's row. Every attack should fail.
+
+## CORS
+
+[`corsConfig.ts`](api/src/middleware/corsConfig.ts) reads an allow list from `CORS_ORIGINS` (comma-separated). An origin on the list gets `Access-Control-Allow-Origin` set to that exact origin; any other origin gets no CORS headers, so the browser blocks the response. The list is my live site plus `http://localhost:5173` for development. There is no `*`. Trailing slashes are stripped because the browser's `Origin` header never has one. Preflight allows `Content-Type` and `Authorization`, since the site sends JSON and the bearer token.
+
+## Environment variables
+
+Names only; values live in `.env` files (git-ignored) and in each Vercel project's settings.
+
+| Project | Variable | Public? | What it is |
+|---|---|---|---|
+| Site (`web/`) | `VITE_API_URL` | public | The API's address, no trailing slash |
+| Site | `VITE_SUPABASE_URL` | public | Supabase project URL |
+| Site | `VITE_SUPABASE_PUBLISHABLE_KEY` | public | Supabase publishable key; it can only do what RLS allows |
+| API (`api/`) | `SUPABASE_URL` | public | Supabase project URL |
+| API | `SUPABASE_SECRET_KEY` | **secret** | Bypasses RLS. Used only by the bouncer to verify tokens. Never in a `VITE_` variable, the repo, or the site |
+| API | `SUPABASE_PUBLISHABLE_KEY` | public | Used for public reads and for per-user clients that RLS applies to (Track A) |
+| API | `CORS_ORIGINS` | public | Allowed origins, comma-separated, no trailing slashes |
+| API | `PORT` | – | Local only, defaults to 3000 |
+
+`VITE_` values are pasted into the JavaScript when Vite builds the site, so anyone can read them in DevTools. That's fine for the publishable key, and it's why the secret key can never go there.
+
+## Run it locally
+
+Requires Node 20+ and a Supabase project.
+
+**Database (once):** in the Supabase SQL editor, run [`api/supabase/schema.sql`](api/supabase/schema.sql) on a new project, or [`api/supabase/p5-owners-and-rls.sql`](api/supabase/p5-owners-and-rls.sql) on the existing Project 4 database. In Authentication → Sign In / Providers → Email, turn off **Confirm email**.
+
+**API** (http://localhost:3000):
+
+```bash
+cd api
+npm install
+cp .env.example .env      # fill in the values
+npm run dev
+```
+
+**Site** (http://localhost:5173), in a second terminal:
+
+```bash
+cd web
+npm install
+cp .env.example .env      # VITE_API_URL=http://localhost:3000
+npm run dev
+```
+
+## API endpoints
+
+| Method | Path | Login | Notes |
+|---|---|---|---|
+| GET | `/api/health` | no | `{ "status": "ok" }` |
+| GET | `/api/players` | no | Query: `scope=presets`, `position`, `minRating`, `sort` (`name`, `rating`, `created_at`), `order` |
+| GET | `/api/players/mine` | yes | The logged-in user's players |
+| GET | `/api/players/:id` | no | 404 if missing |
+| POST | `/api/players` | yes | Body `{ name, position, rating }`; owner comes from the token. 201 |
+| PUT | `/api/players/:id` | yes, owner | All three fields. 403 if not yours, 404 if missing |
+| PATCH | `/api/players/:id` | yes, owner | Any of the fields |
+| DELETE | `/api/players/:id` | yes, owner | Returns the deleted row |
+
+Errors are always JSON: `{ "error": "message" }`, with a `details` array for validation errors. More examples are in [`api/requests/players.http`](api/requests/players.http).
+
+## Deploy
+
+Two Vercel projects, each deployed from its folder with the CLI (the Classroom repo is private, so it isn't connected to Vercel; a push does not deploy):
+
+```bash
+cd api && npx vercel --prod     # then set the API variables on vercel.com and redeploy
+cd web && npx vercel --prod     # then set the VITE_ variables and redeploy
+```
+
+Changed a `VITE_` variable? Redeploy the site. Changed `CORS_ORIGINS`? Redeploy the API.
+
+## Project structure
+
+```
+api/                         Express 5 + TypeScript + Supabase (Vercel serverless)
+  src/index.ts               middleware order: logger → CORS → JSON → routes → 404 → errors
+  src/middleware/requireAuth.ts   the bouncer
+  src/middleware/corsConfig.ts    CORS allow list
+  src/routes/players.ts      public reads, protected writes, owner checks
+  src/lib/supabase.ts        secret, public, and per-user Supabase clients
+  supabase/schema.sql        table, RLS policies, seed data
+  requests/                  REST Client collections, including the attacker test
+web/                         React 19 + Vite
+  src/auth/                  session provider (getSession + onAuthStateChange)
+  src/lib/api.js             fetch helper that adds the bearer token
+  src/pages/                 My Squad (login required), Scout Players (public), Login
+  src/components/            squad builder, pitch, lineups, forms
+```
