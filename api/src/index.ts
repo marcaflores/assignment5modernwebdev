@@ -1,15 +1,23 @@
 import express from 'express';
 import { requestLogger } from './middleware/requestLogger.js';
+import { corsMiddleware } from './middleware/corsConfig.js';
 import { errorHandler, notFound } from './middleware/errorHandlers.js';
 import { playersRouter } from './routes/players.js';
 
 const app = express();
 
 app.use(requestLogger);
+// CORS goes before the routes so preflight (OPTIONS) requests are answered here.
+app.use(corsMiddleware);
 app.use(express.json());
 
 app.get('/', (_req, res) => {
-  res.json({ name: 'SoccerStarsFC API', status: 'ok' });
+  res.json({ name: 'SoccerStarsFC API', status: 'ok', health: '/api/health' });
+});
+
+// Health route: answers without touching the database or needing a login.
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', time: new Date().toISOString() });
 });
 
 app.use('/api/players', playersRouter);
