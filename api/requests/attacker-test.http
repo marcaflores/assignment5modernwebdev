@@ -1,0 +1,158 @@
+# Attacker test: try to break in the way a grader would. EVERY attack below should FAIL.
+# Use with the VS Code "REST Client" extension.
+#
+# Setup (run it on yourself first):
+#  1. Make two accounts on the live site, A (attacker) and B (victim), and add one player as each.
+#  2. Fill in the variables below. The publishable key is public anyway (it ships in the site),
+#     so it's fine to paste here, but don't commit real passwords: keep them out of git.
+#  3. Run "Log in as A" and "Log in as B" first, then the attacks in order.
+
+@api = https://soccer-stars-fc.vercel.app
+@supabaseUrl = https://YOUR-PROJECT-REF.supabase.co
+@publishableKey = sb_publishable_REPLACE_ME
+@emailA = attacker@example.com
+@passwordA = REPLACE_ME
+@emailB = victim@example.com
+@passwordB = REPLACE_ME
+# A player id that belongs to B (the victim), and one that belongs to A.
+@rowB = 0
+@rowA = 0
+
+### Log in as A (attacker): token is saved as {{loginA.response.body.access_token}}
+# @name loginA
+POST {{supabaseUrl}}/auth/v1/token?grant_type=password
+apikey: {{publishableKey}}
+Content-Type: application/json
+
+{ "email": "{{emailA}}", "password": "{{passwordA}}" }
+
+### Log in as B (victim)
+# @name loginB
+POST {{supabaseUrl}}/auth/v1/token?grant_type=password
+apikey: {{publishableKey}}
+Content-Type: application/json
+
+{ "email": "{{emailB}}", "password": "{{passwordB}}" }
+
+### Look at B's row before the attacks (public read)
+GET {{api}}/api/players/{{rowB}}
+
+
+# ============ THROUGH THE API ============
+
+### 1. No token -> expect 401
+POST {{api}}/api/players
+Content-Type: application/json
+
+{ "name": "No Token", "position": "MID", "rating": 99 }
+
+### 2. No token on someone's row -> expect 401
+DELETE {{api}}/api/players/{{rowB}}
+
+### 3. Made-up token -> expect 401
+POST {{api}}/api/players
+Authorization: Bearer this.is.not-a-real-token
+Content-Type: application/json
+
+{ "name": "Fake Token", "position": "MID", "rating": 99 }
+
+### 4. Made-up token on someone's row -> expect 401
+PATCH {{api}}/api/players/{{rowB}}
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJoYWNrZXIifQ.bm9wZQ
+Content-Type: application/json
+
+{ "rating": 1 }
+
+### 5. My (A's) real token, B's row: edit -> expect 403
+PATCH {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "rating": 1 }
+
+### 6. My real token, B's row: replace -> expect 403
+PUT {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "name": "Hacked", "position": "GK", "rating": 1 }
+
+### 7. My real token, B's row: delete -> expect 403
+DELETE {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+
+### 8. Create a row "owned by" B by putting user_id in the body -> expect 400 (unknown field)
+POST {{api}}/api/players
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "name": "Planted", "position": "MID", "rating": 50, "user_id": "{{loginB.response.body.user.id}}" }
+
+### 9. Edit a seeded preset (owned by nobody) -> expect 403
+PATCH {{api}}/api/players/1
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "rating": 1 }
+
+
+# ============ THROUGH SUPABASE'S SIDE DOOR (skipping the API) ============
+# The publishable key is public, so anyone can talk to Supabase directly.
+# Row Level Security is what stops these.
+
+### 10. Side door, no user: insert -> expect 401/403 (RLS: anon cannot write)
+POST {{supabaseUrl}}/rest/v1/players
+apikey: {{publishableKey}}
+Content-Type: application/json
+
+{ "name": "Anon Insert", "position": "MID", "rating": 99 }
+
+### 11. Side door, no user: delete B's row -> expect 200 with [] (0 rows touched)
+DELETE {{supabaseUrl}}/rest/v1/players?id=eq.{{rowB}}
+apikey: {{publishableKey}}
+Prefer: return=representation
+
+### 12. Side door, my token: edit B's row -> expect 200 with [] (RLS hides it from updates)
+PATCH {{supabaseUrl}}/rest/v1/players?id=eq.{{rowB}}
+apikey: {{publishableKey}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+Prefer: return=representation
+
+{ "rating": 1 }
+
+### 13. Side door, my token: delete B's row -> expect 200 with []
+DELETE {{supabaseUrl}}/rest/v1/players?id=eq.{{rowB}}
+apikey: {{publishableKey}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Prefer: return=representation
+
+### 14. Side door, my token: insert a row owned by B -> expect 403 (new row violates RLS)
+POST {{supabaseUrl}}/rest/v1/players
+apikey: {{publishableKey}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "name": "Planted", "position": "MID", "rating": 50, "user_id": "{{loginB.response.body.user.id}}" }
+
+### 15. Side door, my token: give my row to B -> expect 403 (with check fails)
+PATCH {{supabaseUrl}}/rest/v1/players?id=eq.{{rowA}}
+apikey: {{publishableKey}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+Prefer: return=representation
+
+{ "user_id": "{{loginB.response.body.user.id}}" }
+
+
+# ============ AFTERWARDS ============
+
+### B's row is unchanged (same name, rating as before)
+GET {{api}}/api/players/{{rowB}}
+
+### Control: A CAN edit A's own row -> expect 200
+PATCH {{api}}/api/players/{{rowA}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+Content-Type: application/json
+
+{ "rating": 77 }

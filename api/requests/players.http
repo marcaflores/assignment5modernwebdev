@@ -5,8 +5,31 @@
 @baseUrl = https://soccer-stars-fc.vercel.app
 # @baseUrl = http://localhost:3000
 
+# Writes need a login. Fill these in, run "Log in" once, and the token is reused below.
+# Don't commit a real password.
+@supabaseUrl = https://YOUR-PROJECT-REF.supabase.co
+@publishableKey = sb_publishable_REPLACE_ME
+@email = you@example.com
+@password = REPLACE_ME
+@token = {{login.response.body.access_token}}
+
+### Log in (Supabase Auth) to get an access token
+# @name login
+POST {{supabaseUrl}}/auth/v1/token?grant_type=password
+apikey: {{publishableKey}}
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
 ### Health check
-GET {{baseUrl}}/
+GET {{baseUrl}}/api/health
+
+### Only the seeded presets (owned by nobody)
+GET {{baseUrl}}/api/players?scope=presets
+
+### My squad (needs a login)
+GET {{baseUrl}}/api/players/mine
+Authorization: Bearer {{token}}
 
 ### List all players
 GET {{baseUrl}}/api/players
@@ -23,6 +46,7 @@ GET {{baseUrl}}/api/players/1
 ### Create a player
 # @name created
 POST {{baseUrl}}/api/players
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -33,6 +57,7 @@ Content-Type: application/json
 
 ### Replace the player just created (PUT: all fields required)
 PUT {{baseUrl}}/api/players/{{created.response.body.id}}
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -43,6 +68,7 @@ Content-Type: application/json
 
 ### Update one field of that player (PATCH)
 PATCH {{baseUrl}}/api/players/{{created.response.body.id}}
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -51,11 +77,26 @@ Content-Type: application/json
 
 ### Delete that player
 DELETE {{baseUrl}}/api/players/{{created.response.body.id}}
+Authorization: Bearer {{token}}
 
 ### --- Error cases ---
 
+### 401: write without a token
+POST {{baseUrl}}/api/players
+Content-Type: application/json
+
+{ "name": "No Token", "position": "MID", "rating": 70 }
+
+### 403: edit a seeded preset you don't own
+PATCH {{baseUrl}}/api/players/1
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "rating": 1 }
+
 ### 400: invalid body (lists every problem)
 POST {{baseUrl}}/api/players
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -67,6 +108,7 @@ Content-Type: application/json
 
 ### 400: malformed JSON
 POST {{baseUrl}}/api/players
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "Broken"
