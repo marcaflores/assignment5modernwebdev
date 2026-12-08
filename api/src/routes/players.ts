@@ -1,6 +1,7 @@
-import { Router } from 'express';
-import { supabaseAdmin as supabase } from '../lib/supabase.js';
+import { Router, type Request } from 'express';
+import { supabasePublic, supabaseForUser } from '../lib/supabase.js';
 import { HttpError } from '../lib/httpError.js';
+import { requireAuth } from '../middleware/requireAuth.js';
 import {
   isPosition,
   parseId,
@@ -11,14 +12,23 @@ import { POSITIONS, type Player } from '../types/players.js';
 
 const SORTABLE = ['name', 'rating', 'created_at'] as const;
 type SortField = (typeof SORTABLE)[number];
+const SCOPES = ['all', 'presets'] as const;
 
 export const playersRouter = Router();
 
-// GET /api/players?position=MID&minRating=80&sort=rating&order=desc
-playersRouter.get('/', async (req, res) => {
-  const { position, minRating, sort = 'id', order = 'asc' } = req.query;
+// Reading is public (no login needed); every write needs a login and only touches your own rows.
 
-  let query = supabase.from('players').select('*');
+// GET /api/players?scope=presets&position=MID&minRating=80&sort=rating&order=desc
+// scope=presets lists only the seeded players that nobody owns (the quick-add pool).
+playersRouter.get('/', async (req, res) => {
+  const { scope = 'all', position, minRating, sort = 'id', order = 'asc' } = req.query;
+
+  if (!(SCOPES as readonly unknown[]).includes(scope)) {
+    throw new HttpError(400, `scope must be one of: ${SCOPES.join(', ')}`);
+  }
+
+  let query = supabasePublic.from('players').select('*');
+  if (scope === 'presets') query = query.is('user_id', null);
 
   if (position !== undefined) {
     const value = typeof position === 'string' ? position.toUpperCase() : position;
@@ -50,36 +60,72 @@ playersRouter.get('/', async (req, res) => {
   res.status(200).json(players);
 });
 
+// GET /api/players/mine — the logged-in user's own squad. Declared before /:id so
+// "mine" is not read as an id.
+playersRouter.get('/mine', requireAuth, async (req, res) => {
+  const { data, error } = await supabaseForUser(req.accessToken!)
+    .from('players')
+    .select('*')
+    .eq('user_id', req.user!.id)
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+
+  res.status(200).json(data);
+});
+
 // GET /api/players/:id
 playersRouter.get('/:id', async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseId(String(req.params.id));
 
-  const { data, error } = await supabase.from('players').select('*').eq('id', id).maybeSingle();
+  const { data, error } = await supabasePublic.from('players').select('*').eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) throw new HttpError(404, `Player ${id} not found`);
 
   res.status(200).json(data);
 });
 
-// POST /api/players — create a player. Returns 201 and the new row.
-playersRouter.post('/', async (req, res) => {
+// POST /api/players — create a player owned by the logged-in user. Returns 201 and the new row.
+playersRouter.post('/', requireAuth, async (req, res) => {
+  // validateFullPlayer only accepts name, position and rating; a user_id in the body is a 400.
   const newPlayer = validateFullPlayer(req.body);
 
-  const { data, error } = await supabase.from('players').insert(newPlayer).select().single();
+  const { data, error } = await supabaseForUser(req.accessToken!)
+    .from('players')
+    // The owner is stamped from the verified token, never taken from the request body.
+    .insert({ ...newPlayer, user_id: req.user!.id })
+    .select()
+    .single();
   if (error) throw error;
 
   res.status(201).location(`/api/players/${data.id}`).json(data);
 });
 
-// PUT /api/players/:id — replace all editable fields of a player.
-playersRouter.put('/:id', async (req, res) => {
-  const id = parseId(req.params.id);
-  const replacement = validateFullPlayer(req.body);
+// Before any change: 404 if the row does not exist, 403 if it belongs to someone else.
+// The update/delete below also filters on user_id, and RLS checks it a third time.
+async function assertOwner(req: Request, id: number) {
+  const { data, error } = await supabasePublic
+    .from('players')
+    .select('user_id')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new HttpError(404, `Player ${id} not found`);
+  if (data.user_id !== req.user!.id) {
+    throw new HttpError(403, 'You can only change your own players');
+  }
+}
 
-  const { data, error } = await supabase
+// PUT /api/players/:id — replace all editable fields of one of your players.
+playersRouter.put('/:id', requireAuth, async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const replacement = validateFullPlayer(req.body);
+  await assertOwner(req, id);
+
+  const { data, error } = await supabaseForUser(req.accessToken!)
     .from('players')
     .update(replacement)
     .eq('id', id)
+    .eq('user_id', req.user!.id)
     .select()
     .maybeSingle();
   if (error) throw error;
@@ -88,15 +134,17 @@ playersRouter.put('/:id', async (req, res) => {
   res.status(200).json(data);
 });
 
-// PATCH /api/players/:id — update only the fields sent.
-playersRouter.patch('/:id', async (req, res) => {
-  const id = parseId(req.params.id);
+// PATCH /api/players/:id — update only the fields sent, on one of your players.
+playersRouter.patch('/:id', requireAuth, async (req, res) => {
+  const id = parseId(String(req.params.id));
   const changes = validatePartialPlayer(req.body);
+  await assertOwner(req, id);
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseForUser(req.accessToken!)
     .from('players')
     .update(changes)
     .eq('id', id)
+    .eq('user_id', req.user!.id)
     .select()
     .maybeSingle();
   if (error) throw error;
@@ -105,11 +153,18 @@ playersRouter.patch('/:id', async (req, res) => {
   res.status(200).json(data);
 });
 
-// DELETE /api/players/:id — remove a player and return what was deleted.
-playersRouter.delete('/:id', async (req, res) => {
-  const id = parseId(req.params.id);
+// DELETE /api/players/:id — remove one of your players and return what was deleted.
+playersRouter.delete('/:id', requireAuth, async (req, res) => {
+  const id = parseId(String(req.params.id));
+  await assertOwner(req, id);
 
-  const { data, error } = await supabase.from('players').delete().eq('id', id).select().maybeSingle();
+  const { data, error } = await supabaseForUser(req.accessToken!)
+    .from('players')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', req.user!.id)
+    .select()
+    .maybeSingle();
   if (error) throw error;
   if (!data) throw new HttpError(404, `Player ${id} not found`);
 
