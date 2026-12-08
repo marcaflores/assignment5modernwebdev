@@ -2,7 +2,7 @@ import { useState } from 'react'
 import PlayerCard from './PlayerCard'
 import { POSITIONS } from '../data/formations'
 
-function PlayerList({ players, onRemovePlayer }) {
+function PlayerList({ players, onRemovePlayer, onUpdatePlayer }) {
   const [positionFilter, setPositionFilter] = useState('ALL')
 
   const visiblePlayers =
@@ -36,7 +36,12 @@ function PlayerList({ players, onRemovePlayer }) {
       ) : (
         <ul className="player-list__items">
           {visiblePlayers.map((player) => (
-            <PlayerCard key={player.id} player={player} onRemove={onRemovePlayer} />
+            <PlayerCard
+              key={player.id}
+              player={player}
+              onRemove={onRemovePlayer}
+              onUpdate={onUpdatePlayer}
+            />
           ))}
         </ul>
       )}

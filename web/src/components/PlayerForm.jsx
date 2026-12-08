@@ -5,22 +5,27 @@ function PlayerForm({ onAddPlayer }) {
   const [name, setName] = useState('')
   const [position, setPosition] = useState('MID')
   const [rating, setRating] = useState(70)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault()
     const trimmedName = name.trim()
     if (!trimmedName) return
 
-    onAddPlayer({
-      id: crypto.randomUUID(),
-      name: trimmedName,
-      position,
-      rating,
-    })
-
-    setName('')
-    setPosition('MID')
-    setRating(70)
+    setSaving(true)
+    setError('')
+    try {
+      // Saved through the API. No id or owner here: the database and the token supply those.
+      await onAddPlayer({ name: trimmedName, position, rating })
+      setName('')
+      setPosition('MID')
+      setRating(70)
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -62,8 +67,14 @@ function PlayerForm({ onAddPlayer }) {
         />
       </label>
 
-      <button type="submit" className="btn btn--primary" disabled={!name.trim()}>
-        Add to Squad
+      {error && (
+        <p className="form-message form-message--error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
+        {saving ? 'Saving…' : 'Add to Squad'}
       </button>
     </form>
   )
