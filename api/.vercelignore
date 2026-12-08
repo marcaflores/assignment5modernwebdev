@@ -1,0 +1,4 @@
+# Never upload local env files; Vercel uses the variables set on the project.
+.env
+.env.*
+node_modules
