@@ -1,0 +1,27 @@
+{
+  "name": "soccer-stars-fc",
+  "version": "1.0.0",
+  "description": "Express + Supabase REST API for a soccer squad, deployed on Vercel",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "tsx --env-file-if-exists=.env src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "gen:types": "supabase gen types typescript --project-id rmfctnovfrjkoqmwfgsy > src/types/database.types.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "supabase": "^3.2.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

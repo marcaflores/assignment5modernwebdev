@@ -1,0 +1,84 @@
+# SoccerStarsFC request collection
+# Use with the VS Code "REST Client" extension: click "Send Request" above each request.
+# Swap the two @baseUrl lines to switch between the live API and a local run.
+
+@baseUrl = https://soccer-stars-fc.vercel.app
+# @baseUrl = http://localhost:3000
+
+### Health check
+GET {{baseUrl}}/
+
+### List all players
+GET {{baseUrl}}/api/players
+
+### Forwards, best first
+GET {{baseUrl}}/api/players?position=FWD&sort=rating&order=desc
+
+### Players rated 85+, sorted by name
+GET {{baseUrl}}/api/players?minRating=85&sort=name
+
+### Get one player
+GET {{baseUrl}}/api/players/1
+
+### Create a player
+# @name created
+POST {{baseUrl}}/api/players
+Content-Type: application/json
+
+{
+  "name": "Jamal Reyes",
+  "position": "MID",
+  "rating": 78
+}
+
+### Replace the player just created (PUT: all fields required)
+PUT {{baseUrl}}/api/players/{{created.response.body.id}}
+Content-Type: application/json
+
+{
+  "name": "Jamal Reyes",
+  "position": "FWD",
+  "rating": 81
+}
+
+### Update one field of that player (PATCH)
+PATCH {{baseUrl}}/api/players/{{created.response.body.id}}
+Content-Type: application/json
+
+{
+  "rating": 84
+}
+
+### Delete that player
+DELETE {{baseUrl}}/api/players/{{created.response.body.id}}
+
+### --- Error cases ---
+
+### 400: invalid body (lists every problem)
+POST {{baseUrl}}/api/players
+Content-Type: application/json
+
+{
+  "name": "",
+  "position": "ST",
+  "rating": 120,
+  "team": "Rovers"
+}
+
+### 400: malformed JSON
+POST {{baseUrl}}/api/players
+Content-Type: application/json
+
+{ "name": "Broken"
+
+### 400: invalid query parameter
+GET {{baseUrl}}/api/players?position=STRIKER
+
+### 400: id is not a number
+GET {{baseUrl}}/api/players/abc
+
+### 404: player not found
+GET {{baseUrl}}/api/players/9999
+
+### 404: unknown route
+GET {{baseUrl}}/api/teams
