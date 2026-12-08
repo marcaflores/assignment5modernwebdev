@@ -8,7 +8,7 @@ The React site (Project 2's Matchday Builder) talks to my own Express + Supabase
 
 | | Live URL | Folder |
 |---|---|---|
-| Site | https://REPLACE-WITH-SITE.vercel.app | [`web/`](web) |
+| Site | [matchday-builder.vercel.app](https://matchday-builder.vercel.app) | [`web/`](web) |
 | API | https://soccer-stars-fc.vercel.app (health: [`/api/health`](https://soccer-stars-fc.vercel.app/api/health)) | [`api/`](api) |
 
 ## Reading is public, writing is private
@@ -44,7 +44,14 @@ RLS also guards Supabase's "side door": the publishable key is public, so anyone
 
 Visitors (anon) have no insert, update or delete policy, so they can't write at all.
 
-[`api/requests/attacker-test.http`](api/requests/attacker-test.http) runs 15 attacks through the API and through the side door: no token, a made-up token, and one user's real token against another user's row. Every attack should fail.
+[`api/requests/attacker-test.http`](api/requests/attacker-test.http) runs 15 attacks through the API and through the side door: no token, a made-up token, and one user's real token against another user's row. Every attack should fail. [`api/scripts/attacker-check.mjs`](api/scripts/attacker-check.mjs) runs the same attacks automatically with two test accounts and prints PASS/FAIL:
+
+```bash
+cd api
+node scripts/attacker-check.mjs .env https://soccer-stars-fc.vercel.app
+```
+
+Against the live API on Dec 8, all 20 checks passed.
 
 ## CORS
 
