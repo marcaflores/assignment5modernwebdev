@@ -39,6 +39,14 @@ r = await post(null, { name: 'x', position: 'MID', rating: 5 }); check('1 no tok
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE' }); check('2 no token DELETE -> 401', r.s, r.s === 401)
 r = await post('this.is.not-a-real-token', { name: 'x', position: 'MID', rating: 5 }); check('3 fake token POST -> 401', r.s, r.s === 401)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'PATCH', headers: H('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJoYWNrZXIifQ.bm9wZQ'), body: '{"rating":1}' }); check('4 fake JWT PATCH -> 401', r.s, r.s === 401)
+// A's real token with the payload edited to claim B's id: the signature no longer matches.
+const [h64, p64, sig] = A.access_token.split('.')
+const forgedPayload = { ...JSON.parse(Buffer.from(p64, 'base64url')), sub: B.user.id }
+const tampered = `${h64}.${Buffer.from(JSON.stringify(forgedPayload)).toString('base64url')}.${sig}`
+r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(tampered) }); check('4b tampered token (sub swapped to B) -> 401', r.s, r.s === 401)
+// Unsigned token: alg "none" with B's id and no signature.
+const unsigned = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify(forgedPayload)).toString('base64url')}.`
+r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(unsigned) }); check('4c unsigned alg:none token -> 401', r.s, r.s === 401)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'PATCH', headers: H(A.access_token), body: '{"rating":1}' }); check('5 A patches B -> 403', r.s, r.s === 403)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'PUT', headers: H(A.access_token), body: '{"name":"H","position":"GK","rating":1}' }); check('6 A puts B -> 403', r.s, r.s === 403)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(A.access_token) }); check('7 A deletes B -> 403', r.s, r.s === 403)
