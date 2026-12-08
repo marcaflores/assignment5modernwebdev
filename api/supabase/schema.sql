@@ -7,12 +7,26 @@ create table players (
   name       text not null check (char_length(name) between 1 and 80),
   position   player_position not null,
   rating     integer not null check (rating between 1 and 99),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- Owner. Null for the seeded presets, which nobody can edit.
+  user_id    uuid references auth.users (id) on delete cascade
 );
 
--- RLS on with no policies blocks the public anon key entirely.
--- The API uses the service role key on the server, which bypasses RLS.
+create index players_user_id_idx on players (user_id);
+
+-- RLS: anyone can read; logged-in users can only write rows they own.
+-- See p5-owners-and-rls.sql for the reasoning behind each policy.
 alter table players enable row level security;
+
+create policy "Anyone can read players"
+  on players for select to anon, authenticated using (true);
+create policy "Users can add their own players"
+  on players for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "Users can update their own players"
+  on players for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "Users can delete their own players"
+  on players for delete to authenticated using ((select auth.uid()) = user_id);
 
 -- Seed data: the preset roster from my React squad builder (Assignment 2).
 insert into players (name, position, rating) values
