@@ -46,7 +46,9 @@ const tampered = `${h64}.${Buffer.from(JSON.stringify(forgedPayload)).toString('
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(tampered) }); check('4b tampered token (sub swapped to B) -> 401', r.s, r.s === 401)
 // Unsigned token: alg "none" with B's id and no signature.
 const unsigned = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify(forgedPayload)).toString('base64url')}.`
-r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(unsigned) }); check('4c unsigned alg:none token -> 401', r.s, r.s === 401)
+// On Vercel, the platform firewall may block this one before it reaches the API (plain-text 403).
+r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(unsigned) })
+check('4c unsigned alg:none token -> 401 (or blocked by Vercel firewall)', r.b === null && r.s === 403 ? '403 Vercel firewall' : r.s, r.s === 401 || (r.s === 403 && r.b === null))
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'PATCH', headers: H(A.access_token), body: '{"rating":1}' }); check('5 A patches B -> 403', r.s, r.s === 403)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'PUT', headers: H(A.access_token), body: '{"name":"H","position":"GK","rating":1}' }); check('6 A puts B -> 403', r.s, r.s === 403)
 r = await j(`${API}/api/players/${rowB.id}`, { method: 'DELETE', headers: H(A.access_token) }); check('7 A deletes B -> 403', r.s, r.s === 403)

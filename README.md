@@ -15,15 +15,31 @@ The React site (Project 2's Matchday Builder) talks to my own Express + Supabase
 
 - **Reading is public.** `GET /api/players` and `GET /api/players/:id` need no login, and the RLS select policy lets anyone read. The Scout page works for visitors.
 - **Writing is private.** Creating, editing and deleting need a login, and you can only edit or delete players you own. The 30 seeded presets have no owner (`user_id` is null), so nobody can change them.
-- **My Squad needs a login.** Visitors see "Log in to build your squad" and a login form. Hiding the page is only the polite half; the API and RLS are what refuse.
+- **My Squad needs a login.** It is a "My Items" view: it lists only your own players, from `GET /api/players/mine`. Visitors see "Log in to build your squad" and a login form. Hiding the page is only the polite half; the API and RLS are what refuse.
 
 ## How auth works
 
 1. **Password → session.** The site calls `supabase.auth.signUp` / `signInWithPassword` with the publishable key. Supabase returns a session holding a short-lived access token (a JWT, about 1 hour) and a refresh token. supabase-js saves it in localStorage.
 2. **Survives a refresh.** [`AuthProvider`](web/src/auth/AuthProvider.jsx) calls `getSession()` on load to restore the saved session, then `onAuthStateChange()` keeps it in sync (log in, log out, token refresh). The header shows who is logged in.
 3. **Token → API.** [`api.js`](web/src/lib/api.js) sends `Authorization: Bearer <access token>` on every write and on `GET /api/players/mine`.
-4. **The bouncer.** [`requireAuth`](api/src/middleware/requireAuth.ts) runs before every protected route. A missing header, a made-up token or an expired token gets a **401**. Otherwise it asks Supabase Auth (`auth.getUser(token)`, using the secret key) whose token it is and puts that user on `req.user`.
+4. **The bouncer.** [`requireAuth`](api/src/middleware/requireAuth.ts) runs before every protected route. A missing header, a made-up token or an expired token gets a **401**. Otherwise it verifies the token with `auth.getClaims(token)` and puts the user's id (the token's `sub` claim) on `req.user`. A token whose payload was edited, or one with no signature, fails the signature check and gets a 401 too.
 5. **Owner from the token.** `POST` inserts `user_id: req.user.id`. The body may only contain `name`, `position` and `rating`; a `user_id` in the body is rejected with a 400.
+
+## Bonus: `getClaims` instead of `getUser`
+
+The bouncer uses `getClaims`, not `getUser`. Both answer "whose token is this?", but in different ways:
+
+| | `getUser(token)` | `getClaims(token)` (what I use) |
+|---|---|---|
+| How it checks | Sends the token to Supabase Auth on **every** request; the server looks the user up | Checks the token's **signature and expiry right in my API**, using my project's public signing key |
+| Network | One round trip to Supabase per request | None per request: the public key (JWKS) is fetched once and cached |
+| Speed | Slower | Faster |
+| Logged out / deleted user | Rejected immediately (the server knows) | Token still accepted until it expires (about 1 hour) |
+| Returns | The full user record from the database | The claims inside the token: `sub` (user id), `email`, `role`, `exp` |
+
+This works because my Supabase project signs tokens with an **asymmetric ES256 key**: Supabase signs with a private key that never leaves Supabase, and anyone can check the signature with the public key. Changing even one character of the token (for example swapping the user id) breaks the signature. With an old symmetric HS256 project, `getClaims` can't verify locally and falls back to calling `getUser`.
+
+The trade-off is acceptable here: access tokens are short-lived (about an hour), and the bouncer also requires `role` to be `authenticated`, so an anonymous token can't pass. If the app needed instant revocation (banning a user mid-session), `getUser` would be the better choice.
 
 ## Enforcement path (three locks)
 
@@ -51,7 +67,7 @@ cd api
 node scripts/attacker-check.mjs .env https://soccer-stars-fc.vercel.app
 ```
 
-Against the live API on Dec 8, all 20 checks passed.
+Against the live API on Dec 8, all 22 checks passed (including a tampered token and an unsigned `alg: none` token; Vercel's firewall blocks the unsigned one with a 403 before it even reaches the API, and locally the bouncer answers 401).
 
 ## CORS
 
@@ -67,7 +83,7 @@ Names only; values live in `.env` files (git-ignored) and in each Vercel project
 | Site | `VITE_SUPABASE_URL` | public | Supabase project URL |
 | Site | `VITE_SUPABASE_PUBLISHABLE_KEY` | public | Supabase publishable key; it can only do what RLS allows |
 | API (`api/`) | `SUPABASE_URL` | public | Supabase project URL |
-| API | `SUPABASE_SECRET_KEY` | **secret** | Bypasses RLS. Used only by the bouncer to verify tokens. Never in a `VITE_` variable, the repo, or the site |
+| API | `SUPABASE_SECRET_KEY` | **secret** | Bypasses RLS. Used only by the bouncer's Supabase client (`getClaims`); it never touches table data. Never in a `VITE_` variable, the repo, or the site |
 | API | `SUPABASE_PUBLISHABLE_KEY` | public | Used for public reads and for per-user clients that RLS applies to (Track A) |
 | API | `CORS_ORIGINS` | public | Allowed origins, comma-separated, no trailing slashes |
 | API | `PORT` | – | Local only, defaults to 3000 |
