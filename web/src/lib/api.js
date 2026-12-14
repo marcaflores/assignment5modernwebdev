@@ -44,6 +44,11 @@ async function request(path, { method = 'GET', body, auth = false } = {}) {
 
   const data = await response.json().catch(() => null)
   if (!response.ok) {
+    if (response.status === 401 && auth) {
+      // The API's bouncer rejected our token (expired and not refreshed, or revoked).
+      // Clear the stale session locally so the app shows the login screen again.
+      await supabase.auth.signOut({ scope: 'local' })
+    }
     const message =
       response.status === 401
         ? 'Your session has expired. Log in again.'
