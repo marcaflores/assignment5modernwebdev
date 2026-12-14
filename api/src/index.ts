@@ -3,6 +3,7 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { corsMiddleware } from './middleware/corsConfig.js';
 import { errorHandler, notFound } from './middleware/errorHandlers.js';
 import { playersRouter } from './routes/players.js';
+import { supabasePublic } from './lib/supabase.js';
 
 const app = express();
 
@@ -18,6 +19,15 @@ app.get('/', (_req, res) => {
 // Health route: answers without touching the database or needing a login.
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+// Database health: one tiny read, so it also shows whether Supabase is reachable.
+// A Vercel cron job (vercel.json) calls this once a day. Free Supabase projects pause
+// after 7 days with no activity, and this daily query keeps the project awake.
+app.get('/api/health/db', async (_req, res) => {
+  const { error } = await supabasePublic.from('players').select('id').limit(1);
+  if (error) throw error;
+  res.json({ status: 'ok', database: 'reachable' });
 });
 
 app.use('/api/players', playersRouter);
