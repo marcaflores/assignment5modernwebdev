@@ -118,7 +118,8 @@ npm run dev
 
 | Method | Path | Login | Notes |
 |---|---|---|---|
-| GET | `/api/health` | no | `{ "status": "ok" }` |
+| GET | `/api/health` | no | `{ "status": "ok" }`, without touching the database |
+| GET | `/api/health/db` | no | One tiny read: `{ "database": "reachable" }`, or 503 if Supabase is down |
 | GET | `/api/players` | no | Query: `scope=presets`, `position`, `minRating`, `sort` (`name`, `rating`, `created_at`), `order` |
 | GET | `/api/players/mine` | yes | The logged-in user's players |
 | GET | `/api/players/:id` | no | 404 if missing |
@@ -127,7 +128,7 @@ npm run dev
 | PATCH | `/api/players/:id` | yes, owner | Any of the fields |
 | DELETE | `/api/players/:id` | yes, owner | Returns the deleted row |
 
-Errors are always JSON: `{ "error": "message" }`, with a `details` array for validation errors. More examples are in [`api/requests/players.http`](api/requests/players.http).
+Errors are always JSON: `{ "error": "message" }`, with a `details` array for validation errors. Status codes: 400 bad input, 401 no or bad token, 403 not your player, 404 not found, 503 database unreachable. A 500 only means a bug. More examples are in [`api/requests/players.http`](api/requests/players.http).
 
 ## Deploy
 
@@ -139,6 +140,8 @@ cd web && npx vercel --prod     # then set the VITE_ variables and redeploy
 ```
 
 Changed a `VITE_` variable? Redeploy the site. Changed `CORS_ORIGINS`? Redeploy the API.
+
+**Keeping the database awake.** Free Supabase projects pause after 7 days with no activity, and a paused project makes every API call fail (the API answers 503). [`api/vercel.json`](api/vercel.json) sets up a Vercel cron job that calls `/api/health/db` once a day, so the project always has recent activity. If it ever does pause, restore it from the Supabase dashboard.
 
 ## Project structure
 
