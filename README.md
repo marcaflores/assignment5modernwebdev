@@ -19,6 +19,8 @@ The React site (Project 2's Matchday Builder) talks to my own Express + Supabase
 
 ## How auth works
 
+A line-by-line tour of this section is in [`docs/walkthrough.md`](docs/walkthrough.md).
+
 1. **Password → session.** The site calls `supabase.auth.signUp` / `signInWithPassword` with the publishable key. Supabase returns a session holding a short-lived access token (a JWT, about 1 hour) and a refresh token. supabase-js saves it in localStorage.
 2. **Survives a refresh.** [`AuthProvider`](web/src/auth/AuthProvider.jsx) calls `getSession()` on load to restore the saved session, then `onAuthStateChange()` keeps it in sync (log in, log out, token refresh). The header shows who is logged in.
 3. **Token → API.** [`api.js`](web/src/lib/api.js) sends `Authorization: Bearer <access token>` on every write and on `GET /api/players/mine`.
