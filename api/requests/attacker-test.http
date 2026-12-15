@@ -63,6 +63,11 @@ Content-Type: application/json
 
 { "rating": 1 }
 
+### 4b. A real token with one character added to its signature -> expect 401
+# getClaims checks the ES256 signature, so any change to the token makes it invalid.
+DELETE {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginA.response.body.access_token}}x
+
 ### 5. My (A's) real token, B's row: edit -> expect 403
 PATCH {{api}}/api/players/{{rowB}}
 Authorization: Bearer {{loginA.response.body.access_token}}
