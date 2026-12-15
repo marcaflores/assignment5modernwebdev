@@ -1,5 +1,6 @@
 {
-  "name": "react-foundations",
+  "name": "matchday-web",
+  "description": "Matchday Builder: React site with Supabase Auth, backed by the SoccerStarsFC API",
   "private": true,
   "version": "0.0.0",
   "type": "module",
