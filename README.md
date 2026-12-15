@@ -134,7 +134,7 @@ Errors are always JSON: `{ "error": "message" }`, with a `details` array for val
 
 ## Deploy
 
-Two Vercel projects, each deployed from its folder with the CLI (the Classroom repo is private, so it isn't connected to Vercel; a push does not deploy):
+Two Vercel projects, each deployed from its folder with the Vercel CLI. They aren't connected to GitHub, so a push does not deploy; only `npx vercel --prod` does:
 
 ```bash
 cd api && npx vercel --prod     # then set the API variables on vercel.com and redeploy
