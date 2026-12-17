@@ -34,11 +34,23 @@ Content-Type: application/json
 
 { "email": "{{emailB}}", "password": "{{passwordB}}" }
 
-### Look at B's row before the attacks (public read)
+### Look at B's row before the attacks (as B: players are private to their owner)
 GET {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginB.response.body.access_token}}
 
 
 # ============ THROUGH THE API ============
+
+### R1. Visitor reads B's row -> expect 404
+GET {{api}}/api/players/{{rowB}}
+
+### R2. My (A's) token reads B's row -> expect 404
+GET {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginA.response.body.access_token}}
+
+### R3. My list: presets plus my own players only, none of B's -> expect 200
+GET {{api}}/api/players
+Authorization: Bearer {{loginA.response.body.access_token}}
 
 ### 1. No token -> expect 401
 POST {{api}}/api/players
@@ -68,21 +80,21 @@ Content-Type: application/json
 DELETE {{api}}/api/players/{{rowB}}
 Authorization: Bearer {{loginA.response.body.access_token}}x
 
-### 5. My (A's) real token, B's row: edit -> expect 403
+### 5. My (A's) real token, B's row: edit -> expect 404 (B's row is invisible to me)
 PATCH {{api}}/api/players/{{rowB}}
 Authorization: Bearer {{loginA.response.body.access_token}}
 Content-Type: application/json
 
 { "rating": 1 }
 
-### 6. My real token, B's row: replace -> expect 403
+### 6. My real token, B's row: replace -> expect 404
 PUT {{api}}/api/players/{{rowB}}
 Authorization: Bearer {{loginA.response.body.access_token}}
 Content-Type: application/json
 
 { "name": "Hacked", "position": "GK", "rating": 1 }
 
-### 7. My real token, B's row: delete -> expect 403
+### 7. My real token, B's row: delete -> expect 404
 DELETE {{api}}/api/players/{{rowB}}
 Authorization: Bearer {{loginA.response.body.access_token}}
 
@@ -104,6 +116,15 @@ Content-Type: application/json
 # ============ THROUGH SUPABASE'S SIDE DOOR (skipping the API) ============
 # The publishable key is public, so anyone can talk to Supabase directly.
 # Row Level Security is what stops these.
+
+### R4. Side door, no user: read B's row -> expect 200 with []
+GET {{supabaseUrl}}/rest/v1/players?id=eq.{{rowB}}&select=*
+apikey: {{publishableKey}}
+
+### R5. Side door, my token: read B's row -> expect 200 with []
+GET {{supabaseUrl}}/rest/v1/players?id=eq.{{rowB}}&select=*
+apikey: {{publishableKey}}
+Authorization: Bearer {{loginA.response.body.access_token}}
 
 ### 10. Side door, no user: insert -> expect 401/403 (RLS: anon cannot write)
 POST {{supabaseUrl}}/rest/v1/players
@@ -152,8 +173,9 @@ Prefer: return=representation
 
 # ============ AFTERWARDS ============
 
-### B's row is unchanged (same name, rating as before)
+### B's row is unchanged (same name, rating as before), read as B
 GET {{api}}/api/players/{{rowB}}
+Authorization: Bearer {{loginB.response.body.access_token}}
 
 ### Control: A CAN edit A's own row -> expect 200
 PATCH {{api}}/api/players/{{rowA}}
