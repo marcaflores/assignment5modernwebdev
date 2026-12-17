@@ -18,6 +18,7 @@ export class ApiError extends Error {
 
 // One fetch helper for every API call.
 // auth: true attaches "Authorization: Bearer <access token>" from the current session.
+// auth: 'optional' attaches it only if someone is logged in (visitors send no header).
 // getSession() returns the saved session and refreshes the token first if it has expired.
 async function request(path, { method = 'GET', body, auth = false } = {}) {
   const headers = {}
@@ -26,8 +27,8 @@ async function request(path, { method = 'GET', body, auth = false } = {}) {
   if (auth) {
     const { data } = await supabase.auth.getSession()
     const token = data.session?.access_token
-    if (!token) throw new ApiError(401, 'Log in first.')
-    headers.Authorization = `Bearer ${token}`
+    if (token) headers.Authorization = `Bearer ${token}`
+    else if (auth !== 'optional') throw new ApiError(401, 'Log in first.')
   }
 
   let response
@@ -59,9 +60,11 @@ async function request(path, { method = 'GET', body, auth = false } = {}) {
 }
 
 export const api = {
-  // Public reads: no login needed.
+  // Shared presets: no login needed.
   listPresets: () => request('/api/players?scope=presets&sort=rating&order=desc'),
-  listAllPlayers: (params = '') => request(`/api/players${params}`),
+  // Presets for everyone, plus your own players when logged in. Other managers' players
+  // never come back: the API and RLS both filter them out.
+  listVisiblePlayers: (params = '') => request(`/api/players${params}`, { auth: 'optional' }),
 
   // Logged-in only: the API checks the token and the owner of every row.
   listMyPlayers: () => request('/api/players/mine', { auth: true }),

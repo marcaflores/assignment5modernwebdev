@@ -3,8 +3,8 @@ import { api } from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
 import { POSITIONS } from '../data/formations'
 
-// Public page: reading is public, so visitors can browse every player in the database
-// (the presets plus every manager's custom players) without logging in.
+// Open to everyone: visitors see the shared presets; a logged-in manager also sees
+// their own players. Other managers' players are private and never shown.
 function ScoutPage() {
   const { user } = useAuth()
   const [players, setPlayers] = useState([])
@@ -23,7 +23,7 @@ function ScoutPage() {
     if (position !== 'ALL') params.set('position', position)
 
     api
-      .listAllPlayers(`?${params}`)
+      .listVisiblePlayers(`?${params}`)
       .then((data) => {
         if (stale) return
         setPlayers(data)
@@ -38,7 +38,7 @@ function ScoutPage() {
     return () => {
       stale = true
     }
-  }, [position, sort, attempt])
+  }, [position, sort, attempt, user?.id])
 
   function retry() {
     setStatus('loading')
@@ -49,6 +49,7 @@ function ScoutPage() {
   function ownerLabel(player) {
     if (player.user_id === null) return 'Preset'
     if (user && player.user_id === user.id) return 'Yours'
+    // Shouldn't happen: the API never returns other managers' players.
     return 'Another manager'
   }
 
@@ -85,7 +86,8 @@ function ScoutPage() {
         </div>
 
         <p className="scout-panel__intro">
-          Every player in the league. Anyone can look; only a player&apos;s owner can change it.
+          The shared presets{user ? ', plus your own players' : ''}. Each manager&apos;s players are
+          private: nobody else can see or change them.
           {!user && (
             <>
               {' '}
