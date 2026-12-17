@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { supabasePublic, supabaseForUser } from '../lib/supabase.js';
 import { HttpError } from '../lib/httpError.js';
-import { requireAuth } from '../middleware/requireAuth.js';
+import { optionalAuth, requireAuth } from '../middleware/requireAuth.js';
 import {
   isPosition,
   parseId,
@@ -16,18 +16,35 @@ const SCOPES = ['all', 'presets'] as const;
 
 export const playersRouter = Router();
 
-// Reading is public (no login needed); every write needs a login and only touches your own rows.
+// Who can see what:
+// - The 30 seeded presets (user_id null) are shared: anyone can read them, nobody can change them.
+// - A manager's own players are private: only that manager can read, change or delete them.
+// Every read is filtered here AND by the Row Level Security select policy, so another
+// user's player is invisible through the API and through Supabase's side door alike.
+
+// The players this request may see: presets, plus your own when logged in.
+// For a visitor it's the anon client (RLS as anon); for a user, a client acting as them.
+// req.user.id comes from the verified token, so it is safe to put in the filter.
+function visiblePlayers(req: Request) {
+  if (!req.user) {
+    return supabasePublic.from('players').select('*').is('user_id', null);
+  }
+  return supabaseForUser(req.accessToken!)
+    .from('players')
+    .select('*')
+    .or(`user_id.is.null,user_id.eq.${req.user.id}`);
+}
 
 // GET /api/players?scope=presets&position=MID&minRating=80&sort=rating&order=desc
-// scope=presets lists only the seeded players that nobody owns (the quick-add pool).
-playersRouter.get('/', async (req, res) => {
+// scope=all (default): presets + your own players. scope=presets: only the presets.
+playersRouter.get('/', optionalAuth, async (req, res) => {
   const { scope = 'all', position, minRating, sort = 'id', order = 'asc' } = req.query;
 
   if (!(SCOPES as readonly unknown[]).includes(scope)) {
     throw new HttpError(400, `scope must be one of: ${SCOPES.join(', ')}`);
   }
 
-  let query = supabasePublic.from('players').select('*');
+  let query = visiblePlayers(req);
   if (scope === 'presets') query = query.is('user_id', null);
 
   if (position !== undefined) {
@@ -73,11 +90,12 @@ playersRouter.get('/mine', requireAuth, async (req, res) => {
   res.status(200).json(data);
 });
 
-// GET /api/players/:id
-playersRouter.get('/:id', async (req, res) => {
+// GET /api/players/:id — a preset or one of your own. Someone else's player is a 404:
+// to you it doesn't exist.
+playersRouter.get('/:id', optionalAuth, async (req, res) => {
   const id = parseId(String(req.params.id));
 
-  const { data, error } = await supabasePublic.from('players').select('*').eq('id', id).maybeSingle();
+  const { data, error } = await visiblePlayers(req).eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) throw new HttpError(404, `Player ${id} not found`);
 
@@ -100,14 +118,11 @@ playersRouter.post('/', requireAuth, async (req, res) => {
   res.status(201).location(`/api/players/${data.id}`).json(data);
 });
 
-// Before any change: 404 if the row does not exist, 403 if it belongs to someone else.
+// Before any change: 404 if you can't see the row (it doesn't exist, or it's another
+// manager's private player), 403 if it's a shared preset that nobody may change.
 // The update/delete below also filters on user_id, and RLS checks it a third time.
 async function assertOwner(req: Request, id: number) {
-  const { data, error } = await supabasePublic
-    .from('players')
-    .select('user_id')
-    .eq('id', id)
-    .maybeSingle();
+  const { data, error } = await visiblePlayers(req).eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) throw new HttpError(404, `Player ${id} not found`);
   if (data.user_id !== req.user!.id) {

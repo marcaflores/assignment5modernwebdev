@@ -14,12 +14,13 @@ create table players (
 
 create index players_user_id_idx on players (user_id);
 
--- RLS: anyone can read; logged-in users can only write rows they own.
--- See p5-owners-and-rls.sql for the reasoning behind each policy.
+-- RLS: anyone can read the presets; each user can read and write only their own players.
+-- See p5-owners-and-rls.sql and p5-private-reads.sql for the reasoning behind each policy.
 alter table players enable row level security;
 
-create policy "Anyone can read players"
-  on players for select to anon, authenticated using (true);
+create policy "Read presets and your own players"
+  on players for select to anon, authenticated
+  using (user_id is null or (select auth.uid()) = user_id);
 create policy "Users can add their own players"
   on players for insert to authenticated with check ((select auth.uid()) = user_id);
 create policy "Users can update their own players"

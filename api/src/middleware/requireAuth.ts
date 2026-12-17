@@ -58,3 +58,14 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   req.accessToken = token;
   next();
 };
+
+// For read routes that visitors may also use (the shared presets). No Authorization header:
+// carry on as a visitor. A header that is present must be valid, exactly as in requireAuth,
+// so a made-up token is still a 401 rather than being quietly treated as a visitor.
+export const optionalAuth: RequestHandler = async (req, res, next) => {
+  if (!req.get('authorization')) {
+    next();
+    return;
+  }
+  await requireAuth(req, res, next);
+};
