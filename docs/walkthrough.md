@@ -38,6 +38,8 @@ CORS is a **browser** rule: it decides which websites may read the API's respons
 3. **Line 52:** the token must have a user id (`sub`) and `role: authenticated`.
 4. **Line 57:** `req.user = { id: claims.sub, ... }`. Every owner check below uses this id. It comes from Supabase's signature, not from anything the caller typed.
 
+**`optionalAuth` (line 65)** is the bouncer's relaxed twin, used on read routes. With no header you're a visitor and see only the presets. A header that *is* sent must be valid, so a made-up token is still a 401.
+
 **getClaims vs getUser:** getUser asks the Supabase server on every request. getClaims verifies the signature locally, so it's faster with no round trip. The catch is that a token stays usable until it expires (about 1 hour), even after log out. The README has the full table.
 
 ## 5. Routes and owner checks (API)
@@ -46,10 +48,10 @@ CORS is a **browser** rule: it decides which websites may read the API's respons
 
 | Request | Who | Lines | Enforcement |
 |---|---|---|---|
-| `GET /api/players`, `GET /:id` | anyone | — | Reads are **public** (a deliberate choice). |
-| `GET /mine` | logged in | 65-69 | Only rows where `user_id = req.user.id`. |
-| `POST /` | logged in | 88-95 | The body may only have `name`, `position`, `rating` ([`validation/players.ts:4`](../api/src/validation/players.ts#L4)); a `user_id` in the body is a 400. The owner is **stamped** from `req.user.id` (line 95). |
-| `PUT`, `PATCH`, `DELETE /:id` | owner only | 105-114, 128, 147, 165 | `assertOwner` looks the row up first: missing → **404**, someone else's or a preset → **403**, and the row is not touched. The write then also filters `.eq('user_id', req.user.id)`. |
+| `GET /api/players`, `GET /:id` | anyone (token optional) | 28 (`visiblePlayers`) | Visitors get only presets. With a token: presets + **your own** players. Someone else's player is a **404**. |
+| `GET /mine` | logged in | 82-86 | Only rows where `user_id = req.user.id`. |
+| `POST /` | logged in | 106-113 | The body may only have `name`, `position`, `rating` ([`validation/players.ts:4`](../api/src/validation/players.ts#L4)); a `user_id` in the body is a 400. The owner is **stamped** from `req.user.id` (line 113). |
+| `PUT`, `PATCH`, `DELETE /:id` | owner only | 124-129, 143, 162, 180 | `assertOwner` looks the row up first, as you: missing or someone else's → **404** (you can't see it), a preset → **403**, and the row is not touched. The write then also filters `.eq('user_id', req.user.id)`. |
 
 ## 6. Row Level Security: the second lock (database, Track A)
 
@@ -58,11 +60,11 @@ CORS is a **browser** rule: it decides which websites may read the API's respons
 | Client | Key | Used for | RLS? |
 |---|---|---|---|
 | `supabaseAdmin` (line 20) | secret | Only the bouncer's `getClaims` | bypasses RLS, but never touches table data |
-| `supabasePublic` (line 24) | publishable | Public reads | yes, as `anon` |
-| `supabaseForUser(token)` (line 29) | publishable + the user's token | Every write and `/mine` | yes, as that user: `auth.uid()` is their id |
+| `supabasePublic` (line 24) | publishable | Visitors' reads (presets only) | yes, as `anon` |
+| `supabaseForUser(token)` (line 29) | publishable + the user's token | Logged-in reads, every write, `/mine` | yes, as that user: `auth.uid()` is their id |
 
 The policies in [`schema.sql:21-28`](../api/supabase/schema.sql#L21-L28):
-- **select:** everyone.
+- **select:** presets (`user_id is null`) or your own (`auth.uid() = user_id`). Another user's rows are invisible.
 - **insert:** only if `auth.uid() = user_id`.
 - **update:** only your rows, and you can't change the owner to someone else (`using` + `with check`).
 - **delete:** only your rows.
@@ -77,11 +79,11 @@ The policies in [`schema.sql:21-28`](../api/supabase/schema.sql#L21-L28):
 
 ## Questions you might get
 
-- **"What stops me editing your player with my own token?"** The API owner check gives a 403 (step 5). Through the side door, RLS makes the update match 0 rows (step 6).
-- **"Where does the owner come from?"** `req.user.id` from the verified token ([`players.ts:95`](../api/src/routes/players.ts#L95)), never the body.
+- **"What stops me reading or editing your player with my own token?"** To me your player is invisible: the API answers 404 (step 5). Through the side door, RLS makes the update match 0 rows (step 6).
+- **"Where does the owner come from?"** `req.user.id` from the verified token ([`players.ts:95`](../api/src/routes/players.ts#L113)), never the body.
 - **"Why a 401 and not a 500 for a fake token?"** The bouncer turns every verification failure into a 401 ([`requireAuth.ts:36-54`](../api/src/middleware/requireAuth.ts#L36-L54)). A 500 would mean my server crashed.
-- **"403 or 404?"** It's a 404 if the id doesn't exist and a 403 if it exists but isn't yours. Reads are public anyway, so a 403 reveals nothing new.
-- **"Is reading public or private?"** Public, on purpose: the Scout page lets visitors browse. Writes are owner-only.
+- **"403 or 404?"** Someone else's player is a 404, the same as a missing one, so an attacker can't even learn that it exists. A 403 is only for the shared presets, which everyone can see but nobody can change.
+- **"Is reading public or private?"** Private: you only ever see the shared presets and your own players, enforced by the API filter and the RLS select policy. Visitors see only the presets.
 - **"Why a CORS allow list and not `*`?"** Only my site (and localhost for development) should call the API from a browser. With `*`, any website could use my API from its visitors' browsers.
 - **"What happens after an hour?"** supabase-js refreshes the token automatically. If that fails, the API answers 401 and the site logs you out.
-- **"How do you prove it?"** Run `node scripts/attacker-check.mjs .env https://soccer-stars-fc.vercel.app` in `api/`. It runs 22 checks, through the API and through the side door.
+- **"How do you prove it?"** Run `node scripts/attacker-check.mjs .env https://soccer-stars-fc.vercel.app` in `api/`. It runs 30 checks, including reads, through the API and through the side door.
